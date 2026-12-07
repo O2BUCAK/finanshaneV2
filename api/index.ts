@@ -9,39 +9,96 @@ import {
 } from './turkishService.ts';
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
 // ==========================================
-// 1. SECURITY HEADERS & DEFENSE-IN-DEPTH
+// 1. SECURITY HEADERS, CORS & DEFENSE-IN-DEPTH
 // ==========================================
+const ALLOWED_ORIGINS = new Set<string>([
+  'https://finans.ozbucak.com.tr',
+  'https://www.finans.ozbucak.com.tr',
+]);
+
+function isAllowedOrigin(origin: string | undefined, req: Request): boolean {
+  if (!origin) return false;
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+
+  // Allow same-host origin (e.g. preview deployments or local development)
+  const forwardedHost = (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim();
+  const host = forwardedHost || req.headers.host;
+  if (host) {
+    if (origin === `https://${host}`) return true;
+    if (process.env.NODE_ENV !== 'production' && origin === `http://${host}`) return true;
+  }
+
+  return false;
+}
+
 app.use((req: Request, res: Response, next: NextFunction) => {
+  const isProductionHosted = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+  const isApiRoute = req.path.startsWith('/api');
+
   // Prevent MIME type sniffing
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  
-  // Protect against Clickjacking
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  
-  // Cross-site scripting filter
-  res.setHeader('X-XSS-Protection', '1; mode=block');
-  
+
+  // Protect against Clickjacking (enforce on production & API routes; keep dev preview iframe compatible)
+  if (isProductionHosted || isApiRoute) {
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  }
+
   // Force HTTPS / HSTS (Strict-Transport-Security)
-  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
-  
+  res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+
   // Referrer Policy
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  
-  // Restrict sensitive browser APIs
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
 
-  // Content-Security-Policy (CSP)
+  // Restrict sensitive browser APIs
   res.setHeader(
-    'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://pagead2.googlesyndication.com https://*.google.com https://*.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: blob:; connect-src 'self' https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://open.er-api.com https://finans.truncgil.com https://www.tefas.gov.tr https://api.btcturk.com https://www.paribu.com https://www.tcmb.gov.tr; frame-src 'self' https://*.firebaseapp.com https://*.google.com https://googleads.g.doubleclick.net; object-src 'none'; base-uri 'self';"
+    'Permissions-Policy',
+    'camera=(), microphone=(), geolocation=(), interest-cohort=(), payment=(), usb=(), browsing-topics=()'
   );
+
+  // Cross-Origin Isolation headers (COOP preserves Firebase Auth signInWithPopup)
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+
+  // Content-Security-Policy (CSP) without unsafe-eval
+  const cspDirectives = [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' https://pagead2.googlesyndication.com https://partner.googleadservices.com https://tpc.googlesyndication.com https://ep1.adtrafficquality.google https://ep2.adtrafficquality.google https://apis.google.com https://www.gstatic.com https://www.googletagmanager.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: blob: https:",
+    "connect-src 'self' https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://open.er-api.com https://api.binance.com https://api.allorigins.win https://corsproxy.io https://finans.truncgil.com https://www.tefas.gov.tr https://api.btcturk.com https://www.paribu.com https://www.tcmb.gov.tr https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net https://ep1.adtrafficquality.google https://ep2.adtrafficquality.google",
+    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://googleads.g.doubleclick.net https://tpc.googlesyndication.com https://ep2.adtrafficquality.google https://*.google.com",
+    ...(isProductionHosted || isApiRoute ? ["frame-ancestors 'self'"] : []),
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    ...(isProductionHosted ? ['upgrade-insecure-requests'] : []),
+  ];
+  res.setHeader('Content-Security-Policy', cspDirectives.join('; '));
+
+  // Strict CORS (never wildcard '*')
+  const origin = req.headers.origin;
+  res.setHeader('Vary', 'Origin');
+  if (origin && isAllowedOrigin(origin, req)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+
+  if (req.method === 'OPTIONS' && isApiRoute) {
+    if (origin && !isAllowedOrigin(origin, req)) {
+      return res.status(403).json({ error: 'Origin izin verilmiyor.' });
+    }
+    return res.status(204).end();
+  }
 
   // Remove powered-by header to prevent fingerprinting
   res.removeHeader('X-Powered-By');
-  
+
   next();
 });
 

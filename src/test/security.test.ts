@@ -46,3 +46,83 @@ describe('Security & Sanitization Utilities', () => {
     expect(decrypted).toEqual(secret);
   });
 });
+
+describe('HTTP Security Headers & CORS Policy', () => {
+  it('configures all required security headers and strict CORS in vercel.json', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const vercelConfig = JSON.parse(
+      fs.readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8')
+    );
+
+    expect(Array.isArray(vercelConfig.headers)).toBe(true);
+    const rootRule = vercelConfig.headers.find((h: { source: string }) => h.source === '/(.*)');
+    expect(rootRule).toBeDefined();
+
+    const headerMap = new Map<string, string>(
+      rootRule.headers.map((item: { key: string; value: string }) => [
+        item.key.toLowerCase(),
+        item.value,
+      ])
+    );
+
+    expect(headerMap.get('strict-transport-security')).toContain('max-age=63072000');
+    expect(headerMap.get('strict-transport-security')).toContain('includeSubDomains');
+    expect(headerMap.get('x-frame-options')).toBe('SAMEORIGIN');
+    expect(headerMap.get('x-content-type-options')).toBe('nosniff');
+    expect(headerMap.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+    expect(headerMap.get('permissions-policy')).toContain('camera=()');
+    expect(headerMap.get('cross-origin-opener-policy')).toBe('same-origin-allow-popups');
+    expect(headerMap.get('cross-origin-resource-policy')).toBe('same-origin');
+
+    const csp = headerMap.get('content-security-policy') || '';
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("frame-ancestors 'self'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).not.toContain("'unsafe-eval'");
+
+    expect(headerMap.get('access-control-allow-origin')).toBe('https://finans.ozbucak.com.tr');
+    expect(headerMap.get('access-control-allow-origin')).not.toBe('*');
+  });
+
+  it('enforces security headers and strict origin allowlist on Express API routes', async () => {
+    const http = await import('node:http');
+    const { default: app } = await import('../../api/index');
+    const server = http.createServer(app);
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+
+    try {
+      const trustedRes = await fetch(`http://127.0.0.1:${port}/api/health`, {
+        headers: { Origin: 'https://finans.ozbucak.com.tr' },
+      });
+      expect(trustedRes.status).toBe(200);
+      expect(trustedRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(trustedRes.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+      expect(trustedRes.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+      expect(trustedRes.headers.get('permissions-policy')).toContain('camera=()');
+      expect(trustedRes.headers.get('cross-origin-opener-policy')).toBe('same-origin-allow-popups');
+      expect(trustedRes.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+      expect(trustedRes.headers.get('content-security-policy')).toContain("frame-ancestors 'self'");
+      expect(trustedRes.headers.get('content-security-policy')).not.toContain("'unsafe-eval'");
+      expect(trustedRes.headers.get('access-control-allow-origin')).toBe('https://finans.ozbucak.com.tr');
+      expect(trustedRes.headers.get('x-powered-by')).toBeNull();
+
+      const untrustedRes = await fetch(`http://127.0.0.1:${port}/api/health`, {
+        headers: { Origin: 'https://evil.example' },
+      });
+      expect(untrustedRes.headers.get('access-control-allow-origin')).toBeNull();
+
+      const preflightRes = await fetch(`http://127.0.0.1:${port}/api/chat`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://evil.example' },
+      });
+      expect(preflightRes.status).toBe(403);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
