@@ -76,10 +76,12 @@ describe('HTTP Security Headers & CORS Policy', () => {
     expect(headerMap.get('cross-origin-resource-policy')).toBe('same-origin');
 
     const csp = headerMap.get('content-security-policy') || '';
+    const scriptSrc = csp.split(';').find((d) => d.trim().startsWith('script-src')) || '';
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("frame-ancestors 'self'");
     expect(csp).toContain("object-src 'none'");
     expect(csp).not.toContain("'unsafe-eval'");
+    expect(scriptSrc).not.toContain("'unsafe-inline'");
 
     expect(headerMap.get('access-control-allow-origin')).toBe('https://finans.ozbucak.com.tr');
     expect(headerMap.get('access-control-allow-origin')).not.toBe('*');
@@ -105,8 +107,11 @@ describe('HTTP Security Headers & CORS Policy', () => {
       expect(trustedRes.headers.get('permissions-policy')).toContain('camera=()');
       expect(trustedRes.headers.get('cross-origin-opener-policy')).toBe('same-origin-allow-popups');
       expect(trustedRes.headers.get('cross-origin-resource-policy')).toBe('same-origin');
-      expect(trustedRes.headers.get('content-security-policy')).toContain("frame-ancestors 'self'");
-      expect(trustedRes.headers.get('content-security-policy')).not.toContain("'unsafe-eval'");
+      const apiCsp = trustedRes.headers.get('content-security-policy') || '';
+      const apiScriptSrc = apiCsp.split(';').find((d) => d.trim().startsWith('script-src')) || '';
+      expect(apiCsp).toContain("frame-ancestors 'self'");
+      expect(apiCsp).not.toContain("'unsafe-eval'");
+      expect(apiScriptSrc).not.toContain("'unsafe-inline'");
       expect(trustedRes.headers.get('access-control-allow-origin')).toBe('https://finans.ozbucak.com.tr');
       expect(trustedRes.headers.get('x-powered-by')).toBeNull();
 

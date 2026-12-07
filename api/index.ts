@@ -63,10 +63,24 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
 
-  // Content-Security-Policy (CSP) without unsafe-eval
+  // Content-Security-Policy (CSP) without unsafe-eval (and without unsafe-inline in script-src for production/API)
+  const scriptSrc = [
+    "'self'",
+    ...(!isProductionHosted && !isApiRoute ? ["'unsafe-inline'"] : []),
+    'https://pagead2.googlesyndication.com',
+    'https://partner.googleadservices.com',
+    'https://tpc.googlesyndication.com',
+    'https://ep1.adtrafficquality.google',
+    'https://ep2.adtrafficquality.google',
+    'https://apis.google.com',
+    'https://www.gstatic.com',
+    'https://www.googletagmanager.com',
+    'https://www.google.com',
+  ].join(' ');
+
   const cspDirectives = [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' https://pagead2.googlesyndication.com https://partner.googleadservices.com https://tpc.googlesyndication.com https://ep1.adtrafficquality.google https://ep2.adtrafficquality.google https://apis.google.com https://www.gstatic.com https://www.googletagmanager.com",
+    `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data: blob: https:",
