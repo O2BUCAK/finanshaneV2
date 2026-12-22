@@ -1,6 +1,9 @@
 import Papa from 'papaparse';
 import readXlsxFile from 'read-excel-file/browser';
 import { Account, Transaction } from '../types';
+import { validateUploadedFile } from './security';
+
+const MAX_PARSED_ROWS = 50000;
 
 export interface ParsedStatementRow {
   id: string;
@@ -226,6 +229,11 @@ export async function parseStatementFile(
   categories: Account[],
   existingTxs: Transaction[] = []
 ): Promise<ParsedStatementRow[]> {
+  const validation = validateUploadedFile(file);
+  if (!validation.valid) {
+    throw new Error(validation.error || 'Geçersiz dosya.');
+  }
+
   const extension = file.name.split('.').pop()?.toLowerCase() || '';
 
   let rawRows: any[][] = [];
@@ -235,12 +243,13 @@ export async function parseStatementFile(
       const sheets = await readXlsxFile(file);
       const firstSheet = Array.isArray(sheets) && sheets.length > 0 ? sheets[0] : null;
       const sheetRows: any[] = firstSheet && 'data' in firstSheet ? firstSheet.data : (Array.isArray(sheets) ? sheets : []);
-      rawRows = sheetRows.map((row: any) => (Array.isArray(row) ? row.map((cell: any) => (cell === null || cell === undefined ? '' : cell)) : []));
+      rawRows = sheetRows.slice(0, MAX_PARSED_ROWS).map((row: any) => (Array.isArray(row) ? row.map((cell: any) => (cell === null || cell === undefined ? '' : cell)) : []));
     } catch {
       // Fallback: If read-excel-file fails (e.g. CSV/HTML disguised with xls extension), try reading as text
       const text = await readTextWithTurkishEncoding(file);
       const parsed = Papa.parse<string[]>(text, {
         skipEmptyLines: 'greedy',
+        preview: MAX_PARSED_ROWS,
       });
       rawRows = parsed.data || [];
     }
@@ -249,6 +258,7 @@ export async function parseStatementFile(
     const text = await readTextWithTurkishEncoding(file);
     const parsed = Papa.parse<string[]>(text, {
       skipEmptyLines: 'greedy',
+      preview: MAX_PARSED_ROWS,
     });
     rawRows = parsed.data || [];
   }
